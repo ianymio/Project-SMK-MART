@@ -127,6 +127,23 @@ def inisialisasi_sistem():
 
         simpan_data(FILE_BARANG, data_barang_awal)
 
+        # Tambahkan di bagian akhir fungsi inisialisasi_sistem()
+    if len(muat_data(FILE_BARANG_MASUK)) == 0:
+        # Format: [0]=id, [1]=tgl_masuk, [2]=kode_brg, [3]=jml_awal, [4]=pemasok, [5]=petugas, [6]=sisa_stok, [7]=tgl_exp
+        data_masuk_awal = [
+            ["MSK001", "2026-11-01", "BRG001", 40, "PT Pangan Jaya", "gudang1", 40, "2027-06-01"],
+            ["MSK002", "2026-11-01", "BRG002", 8, "PT Sawit Makmur", "gudang1", 8, "2027-05-15"],
+            ["MSK003", "2026-11-01", "BRG003", 55, "PT Manis Sejahtera", "gudang1", 55, "2027-08-20"],
+            ["MSK004", "2026-11-01", "BRG004", 100, "PT Segar Abadi", "gudang1", 100, "2027-02-10"],
+            ["MSK005", "2026-11-01", "BRG005", 150, "PT Tirta Alam", "gudang1", 150, "2027-11-01"],
+            ["MSK006", "2026-11-01", "BRG006", 9, "PT Kopi Nusantara", "gudang1", 9, "2026-12-10"],  # Contoh mendekati expired
+            ["MSK007", "2026-11-01", "BRG007", 5, "PT Bersih Kilau", "gudang1", 5, "NONE"],         # Contoh tanpa expired
+            ["MSK008", "2026-11-01", "BRG008", 80, "PT Bersih Kilau", "gudang1", 80, "2028-01-01"],
+            ["MSK009", "2026-11-01", "BRG009", 10, "CV Snack Enak", "gudang1", 10, "2026-12-05"],   # Contoh mendekati expired
+            ["MSK010", "2026-11-01", "BRG010", 200, "PT Mie Indo", "gudang1", 200, "2027-04-01"],
+        ]
+        simpan_data(FILE_BARANG_MASUK, data_masuk_awal)
+
     if len(muat_data(FILE_KATEGORI)) == 0:
         data_kategori_awal = [
             ["KAT001", "Sembako"],
@@ -198,13 +215,34 @@ def konfirmasi_logout():
     print("Log out dibatalkan. Kembali ke menu utama.")
     return False
 
-
 def hitung_status_stok(jumlah_stok, batas_minimum):
     if int(jumlah_stok) == 0:
         return "HABIS"
     elif int(jumlah_stok) <= int(batas_minimum):
         return "MINIMUM"
     return "AMAN"
+
+def hitung_stok_layak_jual(kode_barang, stok_total_db):
+    daftar_masuk = muat_data(FILE_BARANG_MASUK)
+    hari_ini = datetime.now().date()
+    stok_expired = 0
+    ada_batch = False
+
+    for baris in daftar_masuk:
+        if len(baris) >= 8 and baris[2] == kode_barang:
+            ada_batch = True
+            sisa_stok = int(baris[6])
+            tgl_exp = baris[7]
+            if sisa_stok > 0 and tgl_exp != "NONE":
+                dt_exp = datetime.strptime(tgl_exp, "%Y-%m-%d").date()
+                if dt_exp < hari_ini:
+                    stok_expired += sisa_stok
+
+    if not ada_batch:
+        return int(stok_total_db), 0
+
+    stok_layak = max(0, int(stok_total_db) - stok_expired)
+    return stok_layak, stok_expired
 
 def input_teks_valid(pesan_input, wajib_diisi=True, tanpa_spasi=False, rahasia=False):
     while True:
@@ -237,6 +275,53 @@ def input_angka(pesan_input, batas_bawah=0):
             return nilai
         except ValueError:
             print("❌ Masukkan angka yang valid!")
+
+def input_tanggal_kadaluarsa():
+    while True:
+        tgl_str = input("Masukkan Tanggal Kadaluarsa (DD-MM-YYYY) atau ketik [0] jika tidak ada: ").strip()
+        if tgl_str == "0":
+            return "NONE"
+        try:
+            dt = datetime.strptime(tgl_str, "%d-%m-%Y")
+            return dt.strftime("%Y-%m-%d")
+        except ValueError:
+            print("❌ Format tanggal salah! Gunakan DD-MM-YYYY (contoh: 25-12-2026) atau ketik 0.")
+
+# Fungsi inti FEFO: memotong sisa_stok pada batch yang paling cepat kadaluarsa lebih dulu
+def potong_stok_fefo(kode_barang, jumlah_potong, abaikan_expired=True):
+    daftar_masuk = muat_data(FILE_BARANG_MASUK)
+    hari_ini = datetime.now().date()
+    indeks_batch = []
+
+    for idx, baris in enumerate(daftar_masuk):
+        if len(baris) >= 8 and baris[2] == kode_barang and int(baris[6]) > 0:
+            tgl_exp = baris[7]
+            if abaikan_expired and tgl_exp != "NONE":
+                if datetime.strptime(tgl_exp, "%Y-%m-%d").date() < hari_ini:
+                    continue  # Lewati batch yang sudah expired saat transaksi kasir
+            indeks_batch.append(idx)
+
+    # Urutkan berdasarkan tgl_kadaluarsa tercepat ("NONE" di paling akhir)
+    indeks_batch.sort(key=lambda i: (
+        "9999-12-31" if daftar_masuk[i][7] == "NONE" else daftar_masuk[i][7],
+        daftar_masuk[i][1],
+        daftar_masuk[i][0]
+    ))
+
+    sisa_perlu_dipotong = jumlah_potong
+    for idx in indeks_batch:
+        if sisa_perlu_dipotong <= 0:
+            break
+        stok_batch = int(daftar_masuk[idx][6])
+        if stok_batch >= sisa_perlu_dipotong:
+            daftar_masuk[idx][6] = stok_batch - sisa_perlu_dipotong
+            sisa_perlu_dipotong = 0
+        else:
+            daftar_masuk[idx][6] = 0
+            sisa_perlu_dipotong -= stok_batch
+
+    simpan_data(FILE_BARANG_MASUK, daftar_masuk)
+
 
 def hash_password(password_teks):
     return hashlib.sha256(password_teks.encode("utf-8")).hexdigest()
@@ -308,6 +393,33 @@ def cek_stok_minimum():
     if not ada_peringatan:
         print("✅ Semua stok barang aktif berada dalam kondisi aman.")
 
+def cek_kadaluarsa_barang(hari_peringatan=30):
+    daftar_barang = muat_data(FILE_BARANG)
+    peta_nama = {brg[0]: brg[1] for brg in daftar_barang if len(brg) >= 7 and is_barang_aktif(brg)}
+
+    hari_ini = datetime.now().date()
+    batas_peringatan = hari_ini + timedelta(days=hari_peringatan)
+    ada_peringatan = False
+
+    for baris in muat_data(FILE_BARANG_MASUK):
+        if len(baris) < 8:
+            continue
+        id_msk, _, kode_brg, _, _, _, sisa_stok, tgl_exp = baris[:8]
+        if kode_brg not in peta_nama or int(sisa_stok) <= 0 or tgl_exp == "NONE":
+            continue
+
+        dt_exp = datetime.strptime(tgl_exp, "%Y-%m-%d").date()
+        if dt_exp < hari_ini:
+            print(f"[EXPIRED] {kode_brg:<7} {peta_nama[kode_brg]:<20} Batch {id_msk} ({sisa_stok} pcs) - Exp: {format_tanggal(tgl_exp)}")
+            ada_peringatan = True
+        elif dt_exp <= batas_peringatan:
+            sisa_hari = (dt_exp - hari_ini).days
+            print(f"[HAMPIR] {kode_brg:<7} {peta_nama[kode_brg]:<20} | Batch {id_msk} ({sisa_stok} pcs) - Exp: {format_tanggal(tgl_exp)} ({sisa_hari} hari lagi)")
+            ada_peringatan = True
+
+    if not ada_peringatan:
+        print("✅ Tidak ada batch barang yang kadaluarsa atau mendekati kadaluarsa.")
+
 
 def tampilkan_ringkasan_login():
     waktu_sekarang = datetime.now()
@@ -346,6 +458,10 @@ def tampilkan_ringkasan_login():
         print("------------------------------------------")
         print("PERINGATAN STOK")
         cek_stok_minimum()
+        print("------------------------------------------")
+        print("PERINGATAN KADALUARSA (<= 30 HARI)")
+        cek_kadaluarsa_barang()
+
 
     elif role_aktif == "kasir":
         transaksi_kasir_ini = [trx for trx in transaksi_hari_ini if trx[3] == user_aktif]
@@ -811,6 +927,7 @@ def catat_barang_masuk():
 
     jumlah_masuk = input_angka("Masukkan Jumlah Barang Masuk (> 0): ", batas_bawah=1)
     nama_pemasok = input_teks_valid("Masukkan Nama Pemasok (Wajib): ")
+    tgl_kadaluarsa = input_tanggal_kadaluarsa()
 
     harga_beli_baru = harga_beli_lama
     harga_jual_baru = harga_jual_lama
@@ -872,7 +989,7 @@ def catat_barang_masuk():
     daftar_barang[nomor_baris_target][5] = stok_baru
     simpan_data(FILE_BARANG, daftar_barang)
 
-    tambah_data(FILE_BARANG_MASUK, [id_masuk_baru, tanggal_hari_ini, kode_barang_target, jumlah_masuk, nama_pemasok, user_aktif])
+    tambah_data(FILE_BARANG_MASUK, [id_masuk_baru, tanggal_hari_ini, kode_barang_target, jumlah_masuk, nama_pemasok, user_aktif, jumlah_masuk, tgl_kadaluarsa])
     catat_log_aktivitas(
         f"BARANG_MASUK {id_masuk_baru} ({kode_barang_target} +{jumlah_masuk} | Beli:{harga_beli_baru} Jual:{harga_jual_baru})"
     )
@@ -940,6 +1057,7 @@ def catat_barang_keluar():
         stok_baru = stok_sekarang - jumlah_keluar
         daftar_barang[nomor_baris_target][5] = stok_baru
         simpan_data(FILE_BARANG, daftar_barang)
+        potong_stok_fefo(kode_barang_target, jumlah_keluar, abaikan_expired=False)
 
         # Format barang_keluar.txt: [0]=id_keluar, [1]=tanggal, [2]=kode_barang, [3]=jumlah, [4]=alasan, [5]=keterangan, [6]=petugas
         tambah_data(FILE_BARANG_KELUAR, [id_keluar_baru, tanggal_hari_ini, kode_barang_target, jumlah_keluar, alasan_keluar, keterangan_tambahan, user_aktif])
@@ -998,19 +1116,54 @@ def lihat_kartu_stok():
 
     daftar_riwayat.sort(key=lambda item: (item[0], item[1], item[3]))
 
-    print(f"\nKartu Stok    : {info_barang[1]} ({kode_barang_target}) | Kategori: {info_barang[2]}")
-    print(f"Stok Saat Ini : {info_barang[5]} pcs (Status: {hitung_status_stok(info_barang[5], info_barang[6])})")
+        # Letakkan kode ini di dalam lihat_kartu_stok(), tepat sebelum mencetak daftar_riwayat
+    hari_ini = datetime.now().date()
+    batch_aktif = [
+        b for b in muat_data(FILE_BARANG_MASUK)
+        if len(b) >= 8 and b == kode_barang_target and int(b) > 0
+    ]
+    batch_aktif.sort(key=lambda b: ("9999-12-31" if b == "NONE" else b, b))
+
+    print("\n" + "=" * 78)
+    print(f"KARTU STOK    : {info_barang} ({kode_barang_target}) | Kategori: {info_barang}")
+    print(f"STOK SAAT INI : {info_barang} pcs (Status: {hitung_status_stok(info_barang, info_barang)})")
+    print("=" * 78)
+
+    print("\n--- RINCIAN STOK PER BATCH (URUT FEFO) ---")
     print("-" * 78)
-    print(f"{'Tanggal':<12} {'Jenis':<10} {'Ref ID':<10} {'Mutasi':<8} {'Keterangan':<32}")
+    if len(batch_aktif) == 0:
+        print("Tidak ada sisa stok batch aktif.")
+    else:
+        print(f"{'Batch ID':<12} {'Tgl Masuk':<14} {'Sisa Stok':<13} {'Kadaluarsa':<16} {'Status Batch'}")
+        print("-" * 78)
+        for b in batch_aktif:
+            tgl_exp_db = b
+            if tgl_exp_db == "NONE":
+                tgl_exp_tampil = "Tidak Ada"
+                status_batch = "AMAN"
+            else:
+                tgl_exp_tampil = format_tanggal(tgl_exp_db)
+                dt_exp = datetime.strptime(tgl_exp_db, "%Y-%m-%d").date()
+                if dt_exp < hari_ini:
+                    status_batch = "EXPIRED (DIBLOKIR)"
+                elif (dt_exp - hari_ini).days <= 30:
+                    status_batch = f"HAMPIR EXP ({(dt_exp - hari_ini).days} hr)"
+                else:
+                    status_batch = "AMAN"
+            print(f"{b:<12} {format_tanggal(b):<14} {b + ' pcs':<13} {tgl_exp_tampil:<16} {status_batch}")
+    print("-" * 78)
+
+    print("\n--- RIWAYAT MUTASI STOK ---")
+    print("-" * 78)
+    print(f"{'Tanggal':<12} {'Jenis':<10} {'Ref ID':<10} {'Mutasi':<8} {'Keterangan':<34}")
     print("-" * 78)
     if len(daftar_riwayat) == 0:
         print("Belum ada riwayat mutasi stok untuk barang ini.")
     else:
         for tanggal_db, _, jenis_mutasi, id_referensi, jumlah_mutasi, keterangan_mutasi in daftar_riwayat:
             tanggal_tampil = format_tanggal(tanggal_db)
-            print(f"{tanggal_tampil:<12} {jenis_mutasi:<10} {id_referensi:<10} {jumlah_mutasi:<8} {keterangan_mutasi:<32}")
+            print(f"{tanggal_tampil:<12} {jenis_mutasi:<10} {id_referensi:<10} {jumlah_mutasi:<8} {keterangan_mutasi:<34}")
     print("-" * 78)
-
 
 # ==========================================
 # 8. TRANSAKSI PENJUALAN & STRUK
@@ -1070,7 +1223,7 @@ def tambah_data_transaksi():
                 stok_fisik = 0
                 for baris_barang in daftar_barang:
                     if baris_barang[0] == item_ubah["kode"]:
-                        stok_fisik = int(baris_barang[5])
+                        stok_fisik, _ = hitung_stok_layak_jual(item_ubah["kode"], baris_barang[5])
                         break
 
                 jumlah_baru = input_angka(f"Masukkan jumlah baru untuk '{item_ubah['nama']}' (0 untuk hapus, maks {stok_fisik}): ", batas_bawah=0)
@@ -1123,13 +1276,19 @@ def tambah_data_transaksi():
                 print(f"❌ Stok '{nama_brg}' sudah HABIS (0 pcs), tidak dapat ditransaksikan!")
                 continue
 
+            stok_layak, stok_expired = hitung_stok_layak_jual(kode_brg, stok_brg)
+            if stok_layak == 0:
+                print(f"🚫 DIBLOKIR: Semua stok '{nama_brg}' ({stok_expired} pcs) sudah KADALUARSA! Hubungi Gudang.")
+                continue
+            elif stok_expired > 0:
+                print(f"⚠️ Peringatan: Ada {stok_expired} pcs '{nama_brg}' yang kadaluarsa (otomatis diblokir). Stok layak jual: {stok_layak} pcs.")
+
             sudah_di_keranjang = sum(item["qty"] for item in keranjang_belanja if item["kode"] == kode_brg)
-            sisa_stok = stok_brg - sudah_di_keranjang
+            sisa_stok = stok_layak - sudah_di_keranjang
 
             if sisa_stok <= 0:
-                print(f"❌ Semua stok '{nama_brg}' ({stok_brg} pcs) sudah masuk ke keranjang belanja!")
+                print(f"❌ Semua stok layak jual '{nama_brg}' ({stok_layak} pcs) sudah masuk ke keranjang belanja!")
                 continue
-
 
             while True:
                 jumlah_beli = input_angka(f"Masukkan jumlah beli '{nama_brg}' (tersedia {sisa_stok} pcs): ", batas_bawah=1)
@@ -1185,7 +1344,7 @@ def tambah_data_transaksi():
                 stok_fisik = 0
                 for baris_barang in daftar_barang:
                     if baris_barang[0] == item_ubah["kode"]:
-                        stok_fisik = int(baris_barang[5])
+                        stok_fisik, _ = hitung_stok_layak_jual(item_ubah["kode"], baris_barang[5])
                         break
 
                 jumlah_baru = input_angka(
@@ -1246,10 +1405,12 @@ def tambah_data_transaksi():
                 if baris_barang[0] == item["kode"]:
                     stok_baru = int(baris_barang[5]) - item["qty"]
                     baris_barang[5] = stok_baru
+                    potong_stok_fefo(item["kode"], item["qty"])
                     status_baru = hitung_status_stok(stok_baru, baris_barang[6])
                     if status_baru in ("MINIMUM", "HABIS"):
                         peringatan_stok_kasir.append(f"'{baris_barang[1]}' ({baris_barang[0]}) -> Status: {status_baru} (Sisa: {stok_baru} pcs)")
                     break
+
 
         simpan_data(FILE_BARANG, daftar_barang)
 
@@ -1621,10 +1782,15 @@ def laporan_stok_gudang():
     if len(barang_masuk) == 0:
         baris_laporan.append("Tidak ada data barang masuk pada rentang tanggal ini.")
     else:
-        for masuk in barang_masuk:
-            tanggal_tampil = format_tanggal(masuk[1])
-            baris_laporan.append(f"{masuk[0]} | {tanggal_tampil} | Kode: {masuk[2]} | +{masuk[3]} pcs | Pemasok: {masuk[4]} | Petugas: {masuk[5]}")
-
+      for masuk in barang_masuk:
+          tanggal_tampil = format_tanggal(masuk[1])
+          info_exp = ""
+          if len(masuk) >= 8:
+              exp_tampil = "Tidak Ada" if masuk[7] == "NONE" else format_tanggal(masuk[7])
+              info_exp = f" | Sisa Batch: {masuk[6]} pcs | Exp: {exp_tampil}"
+          baris_laporan.append(
+              f"{masuk[0]} | {tanggal_tampil} | Kode: {masuk[2]} | +{masuk[3]} pcs | Pemasok: {masuk[4]} | Petugas: {masuk[5]}{info_exp}"
+          )
     baris_laporan.extend([
         f"\n--- BARANG KELUAR ({len(barang_keluar)} transaksi | Total: {total_keluar} pcs) ---",
     ])
