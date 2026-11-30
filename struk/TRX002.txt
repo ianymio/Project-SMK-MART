@@ -2,16 +2,17 @@
           STRUK DIGITAL SMK MART
 ==========================================
 No. Transaksi : TRX002
-Tanggal       : 27-11-2026 14:25:14
+Tanggal       : 30-11-2026 22:59:14
 Kasir         : Onit
+Metode Bayar  : Tunai
 ------------------------------------------
+Beras Premium 5kg
+  1 x 72.000                        72.000
 Deterjen 800g
-  2 x 21.000                        42.000
-Sabun Mandi
-  5 x 4.500                         22.500
+  1 x 21.000                        21.000
 ------------------------------------------
-TOTAL                            Rp 64.500
-BAYAR                            Rp 65.000
-KEMBALI                             Rp 500
+TOTAL                            Rp 93.000
+BAYAR                           Rp 100.000
+KEMBALI                           Rp 7.000
 ==========================================
       Terima kasih telah berbelanja!
