@@ -1,0 +1,14 @@
+BRG001|Beras Premium 5kg|Sembako|67000|74000|69|10|aktif
+BRG002|Minyak Goreng 2L|Sembako|34000|38000|13|10|aktif
+BRG003|Gula Pasir 1kg|Sembako|14500|16500|53|15|aktif
+BRG004|Teh Botol 450ml|Minuman|4000|5500|91|30|nonaktif
+BRG005|Air Mineral 600ml|Minuman|2200|3500|148|50|aktif
+BRG006|Kopi Sachet 10s|Minuman|10000|12000|8|12|aktif
+BRG007|Deterjen 800g|Kebersihan|18000|21000|4|10|aktif
+BRG008|Sabun Mandi|Kebersihan|3200|4500|75|20|nonaktif
+BRG009|Keripik Singkong|Snack|7000|9000|7|10|nonaktif
+BRG010|Mie Instan Goreng|Makanan|2800|3500|195|50|aktif
+BRG011|Susu UHT 1L|Minuman|15500|18500|0|12|aktif
+BRG012|Shampoo Switzal|Kebersihan|21700|24000|40|5|aktif
+BRG013|Gelang Cantik Modis|Aksesoris|2400|3000|0|0|aktif
+BRG014|SilverKing|Makanan|15500|17500|0|5|aktif

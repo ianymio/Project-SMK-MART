@@ -1,0 +1,18 @@
+==========================================
+          STRUK DIGITAL SMK MART
+==========================================
+No. Transaksi : TRX004
+Tanggal       : 01-12-2026 14:32:27
+Kasir         : Egeria
+Metode Bayar  : Tunai
+------------------------------------------
+Teh Botol 450ml
+  6 x 5.500                         33.000
+Beras Premium 5kg
+  2 x 72.000                       144.000
+------------------------------------------
+TOTAL                           Rp 177.000
+BAYAR                           Rp 200.000
+KEMBALI                          Rp 23.000
+==========================================
+      Terima kasih telah berbelanja!

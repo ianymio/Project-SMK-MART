@@ -1,0 +1,20 @@
+==========================================
+          STRUK DIGITAL SMK MART
+==========================================
+No. Transaksi : TRX003
+Tanggal       : 01-12-2026 13:15:53
+Kasir         : Onit
+Metode Bayar  : QRIS
+------------------------------------------
+Sabun Mandi
+  3 x 4.500                         13.500
+Mie Instan Goreng
+  5 x 3.500                         17.500
+Teh Botol 450ml
+  2 x 5.500                         11.000
+------------------------------------------
+TOTAL                            Rp 42.000
+BAYAR                            Rp 42.000
+KEMBALI                               Rp 0
+==========================================
+      Terima kasih telah berbelanja!

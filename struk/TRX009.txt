@@ -1,0 +1,20 @@
+==========================================
+          STRUK DIGITAL SMK MART
+==========================================
+No. Transaksi : TRX009
+Tanggal       : 06-12-2026 16:41:11
+Kasir         : Egeria
+Metode Bayar  : Tunai
+------------------------------------------
+Mie Instan Goreng
+  3 x 3.500                         10.500
+Beras Premium 5kg
+  1 x 74.000                        74.000
+Kopi Sachet 10s
+  2 x 12.000                        24.000
+------------------------------------------
+TOTAL                           Rp 108.500
+BAYAR                           Rp 110.000
+KEMBALI                           Rp 1.500
+==========================================
+      Terima kasih telah berbelanja!

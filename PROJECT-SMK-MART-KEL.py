@@ -136,10 +136,10 @@ def inisialisasi_sistem():
             ["MSK003", "2026-11-01", "BRG003", 55, "PT Manis Sejahtera", "gudang1", 55, "2027-08-20"],
             ["MSK004", "2026-11-01", "BRG004", 100, "PT Segar Abadi", "gudang1", 100, "2027-02-10"],
             ["MSK005", "2026-11-01", "BRG005", 150, "PT Tirta Alam", "gudang1", 150, "2027-11-01"],
-            ["MSK006", "2026-11-01", "BRG006", 9, "PT Kopi Nusantara", "gudang1", 9, "2026-12-10"],  # Contoh mendekati expired
-            ["MSK007", "2026-11-01", "BRG007", 5, "PT Bersih Kilau", "gudang1", 5, "NONE"],         # Contoh tanpa expired
+            ["MSK006", "2026-11-01", "BRG006", 9, "PT Kopi Nusantara", "gudang1", 9, "2026-12-10"],
+            ["MSK007", "2026-11-01", "BRG007", 5, "PT Bersih Kilau", "gudang1", 5, "NONE"],
             ["MSK008", "2026-11-01", "BRG008", 80, "PT Bersih Kilau", "gudang1", 80, "2028-01-01"],
-            ["MSK009", "2026-11-01", "BRG009", 10, "CV Snack Enak", "gudang1", 10, "2026-12-05"],   # Contoh mendekati expired
+            ["MSK009", "2026-11-01", "BRG009", 10, "CV Snack Enak", "gudang1", 10, "2026-12-05"],
             ["MSK010", "2026-11-01", "BRG010", 200, "PT Mie Indo", "gudang1", 200, "2027-04-01"],
         ]
         simpan_data(FILE_BARANG_MASUK, data_masuk_awal)
@@ -181,6 +181,41 @@ def buat_id_otomatis(lokasi_file, awalan, panjang_angka=3):
                     angka_terbesar = nilai_angka
     angka_baru = angka_terbesar + 1
     return f"{awalan}{angka_baru:0{panjang_angka}d}"
+
+def dapatkan_terlaris_7_hari():
+    hari_ini = datetime.now().date()
+    batas_7_hari = (hari_ini - timedelta(days=7)).strftime("%Y-%m-%d")
+
+    id_trx_7hari = {
+        trx[0] for trx in muat_data(FILE_TRANSAKSI)
+        if len(trx) >= 2 and trx[1] >= batas_7_hari
+    }
+
+    rekap_qty = {}
+    for detail in muat_data(FILE_DETAIL_TRANSAKSI):
+        if len(detail) >= 5 and detail[0] in id_trx_7hari:
+            nama_brg = detail[2]
+            qty = int(detail[4])
+            rekap_qty[nama_brg] = rekap_qty.get(nama_brg, 0) + qty
+
+    if not rekap_qty:
+        return "Belum ada", 0
+
+    barang_terlaris = max(rekap_qty, key=rekap_qty.get)
+    return barang_terlaris, rekap_qty[barang_terlaris]
+
+
+def dapatkan_backup_terakhir():
+    if not os.path.exists(FOLDER_BACKUP):
+        return "Belum ada"
+    daftar_backup = sorted(
+        [nama for nama in os.listdir(FOLDER_BACKUP) if os.path.isdir(os.path.join(FOLDER_BACKUP, nama))],
+        reverse=True,
+    )
+    if len(daftar_backup) == 0:
+        return "Belum ada"
+    return daftar_backup[0]
+
 
 def catat_log_aktivitas(keterangan_aksi):
     waktu_sekarang = datetime.now()
@@ -287,7 +322,6 @@ def input_tanggal_kadaluarsa():
         except ValueError:
             print("❌ Format tanggal salah! Gunakan DD-MM-YYYY (contoh: 25-12-2026) atau ketik 0.")
 
-# Fungsi inti FEFO: memotong sisa_stok pada batch yang paling cepat kadaluarsa lebih dulu
 def potong_stok_fefo(kode_barang, jumlah_potong, abaikan_expired=True):
     daftar_masuk = muat_data(FILE_BARANG_MASUK)
     hari_ini = datetime.now().date()
@@ -436,8 +470,43 @@ def tampilkan_ringkasan_login():
 
     semua_transaksi = muat_data(FILE_TRANSAKSI)
     transaksi_hari_ini = [trx for trx in semua_transaksi if len(trx) >= 7 and trx[1] == tanggal_hari_ini_db]
+    
+    if role_aktif == "admin":
+        daftar_barang = [brg for brg in muat_data(FILE_BARANG) if len(brg) >= 7 and is_barang_aktif(brg)]
+        daftar_pengguna = [usr for usr in muat_data(FILE_PENGGUNA) if len(usr) >= 5 and usr[4].lower() == "aktif"]
+        jumlah_jenis_barang = len(daftar_barang)
+        jumlah_stok_minimum = 0
+        jumlah_stok_habis = 0
 
-    if role_aktif in ("admin", "gudang"):
+        for baris_barang in daftar_barang:
+            status_sekarang = hitung_status_stok(baris_barang[5], baris_barang[6])
+            if status_sekarang == "MINIMUM":
+                jumlah_stok_minimum += 1
+            elif status_sekarang == "HABIS":
+                jumlah_stok_habis += 1
+
+        total_penjualan_hari_ini = sum(int(trx[4]) for trx in transaksi_hari_ini)
+        nama_terlaris, qty_terlaris = dapatkan_terlaris_7_hari()
+        backup_terakhir = dapatkan_backup_terakhir()
+
+        print(f"Jenis barang aktif    : {jumlah_jenis_barang} Produk")
+        print(f"Stok minimum / habis  : {jumlah_stok_minimum} / {jumlah_stok_habis} (Perlu diperiksa: {jumlah_stok_minimum + jumlah_stok_habis})")
+        print(f"Transaksi hari ini    : {len(transaksi_hari_ini)} transaksi ({format_rupiah(total_penjualan_hari_ini)})")
+        print(f"Terlaris 7 hari       : {nama_terlaris} ({qty_terlaris} pcs terjual)")
+        print("------------------------------------------")
+        print("INFORMASI SISTEM")
+        print(f"Total Data Barang     : {jumlah_jenis_barang} Produk")
+        print(f"Total Pengguna Aktif  : {len(daftar_pengguna)} Pengguna")
+        print(f"Backup Terakhir       : {backup_terakhir}")
+        print("------------------------------------------")
+        print("PERINGATAN STOK (MENIPIS / HABIS)")
+        cek_stok_minimum()
+        print("------------------------------------------")
+        print("PERINGATAN KADALUARSA (<= 30 HARI)")
+        cek_kadaluarsa_barang()
+
+
+    elif role_aktif in ("gudang"):
         daftar_barang = [brg for brg in muat_data(FILE_BARANG) if len(brg) >= 7 and is_barang_aktif(brg)]
         jumlah_jenis_barang = len(daftar_barang)
         jumlah_stok_minimum = 0
@@ -452,7 +521,7 @@ def tampilkan_ringkasan_login():
 
         total_penjualan_hari_ini = sum(int(trx[4]) for trx in transaksi_hari_ini)
 
-        print(f"Jenis barang aktif    : {jumlah_jenis_barang}")
+        print(f"Barang Di Inventaris  : {jumlah_jenis_barang}")
         print(f"Stok minimum / habis  : {jumlah_stok_minimum} / {jumlah_stok_habis}")
         print(f"Penjualan hari ini    : {len(transaksi_hari_ini)} transaksi, {format_rupiah(total_penjualan_hari_ini)}")
         print("------------------------------------------")
@@ -461,8 +530,7 @@ def tampilkan_ringkasan_login():
         print("------------------------------------------")
         print("PERINGATAN KADALUARSA (<= 30 HARI)")
         cek_kadaluarsa_barang()
-
-
+    
     elif role_aktif == "kasir":
         transaksi_kasir_ini = [trx for trx in transaksi_hari_ini if trx[3] == user_aktif]
         total_kasir_ini = sum(int(trx[4]) for trx in transaksi_kasir_ini)
@@ -470,6 +538,78 @@ def tampilkan_ringkasan_login():
 
     print("------------------------------------------")
 
+def tampilkan_menu_ringkasan_admin():
+    waktu_sekarang = datetime.now()
+    tanggal_hari_ini_db = waktu_sekarang.strftime("%Y-%m-%d")
+    tanggal_hari_ini_tampil = waktu_sekarang.strftime("%d-%m-%Y")
+
+    semua_transaksi = muat_data(FILE_TRANSAKSI)
+    semua_detail = muat_data(FILE_DETAIL_TRANSAKSI)
+    semua_barang = [brg for brg in muat_data(FILE_BARANG) if len(brg) >= 7 and is_barang_aktif(brg)]
+
+    transaksi_hari_ini = [trx for trx in semua_transaksi if len(trx) >= 7 and trx[1] == tanggal_hari_ini_db]
+    id_trx_hari_ini = {trx[0] for trx in transaksi_hari_ini}
+
+    total_omzet_hari_ini = sum(int(trx[4]) for trx in transaksi_hari_ini)
+    total_qty_terjual_hari_ini = sum(
+        int(dtl[4]) for dtl in semua_detail
+        if len(dtl) >= 5 and dtl[0] in id_trx_hari_ini
+    )
+
+    rekap_terlaris = {}
+    for dtl in semua_detail:
+        if len(dtl) >= 5:
+            kode_brg = dtl[1]
+            nama_brg = dtl[2]
+            qty = int(dtl[4])
+            if kode_brg not in rekap_terlaris:
+                rekap_terlaris[kode_brg] = {"kode": kode_brg, "nama": nama_brg, "qty": 0}
+            rekap_terlaris[kode_brg]["qty"] += qty
+
+    top_5_terlaris = sorted(rekap_terlaris.values(), key=lambda x: (-x["qty"], x["kode"]))[:5]
+    nama_terlaris_7h, qty_terlaris_7h = dapatkan_terlaris_7_hari()
+
+    barang_perlu_restok = [
+        brg for brg in semua_barang
+        if hitung_status_stok(brg[5], brg[6]) in ("MINIMUM", "HABIS")
+    ]
+    barang_perlu_restok.sort(key=lambda b: (int(b[5]), b[0]))
+
+    print("\n" + "=" * 72)
+    print(f"             RINGKASAN TOKO & STOK SMK MART ({tanggal_hari_ini_tampil})             ")
+    print("=" * 72)
+    print(f"Transaksi Hari Ini    : {len(transaksi_hari_ini)} transaksi ({format_rupiah(total_omzet_hari_ini)})")
+    print(f"Total Barang Terjual  : {total_qty_terjual_hari_ini} pcs (hari ini)")
+    print(f"Terlaris 7 Hari       : {nama_terlaris_7h} ({qty_terlaris_7h} pcs terjual)")
+    print(f"Jenis Barang Aktif    : {len(semua_barang)} produk")
+    print(f"Perlu Diisi Ulang     : {len(barang_perlu_restok)} produk (MINIMUM / HABIS)")
+
+    print("\n--- TOP 5 BARANG TERLARIS (KESELURUHAN) ---")
+    print("-" * 72)
+    if len(top_5_terlaris) == 0:
+        print("Belum ada data penjualan barang.")
+    else:
+        print(f"{'No':<4} {'Kode':<8} {'Nama Barang':<32} {'Total Terjual'}")
+        print("-" * 72)
+        for nomor, item in enumerate(top_5_terlaris, start=1):
+            print(f"{nomor:<4} {item['kode']:<8} {item['nama']:<32} {item['qty']} pcs")
+    print("-" * 72)
+
+    print("\n--- STOK YANG PERLU DIISI ULANG (MINIMUM / HABIS) ---")
+    print("-" * 72)
+    if len(barang_perlu_restok) == 0:
+        print("✅ Semua stok barang aktif dalam kondisi aman.")
+    else:
+        print(f"{'Status':<10} {'Kode':<8} {'Nama Barang':<28} {'Stok':<8} {'Min'}")
+        print("-" * 72)
+        for brg in barang_perlu_restok:
+            status = f"[{hitung_status_stok(brg[5], brg[6])}]"
+            print(f"{status:<10} {brg[0]:<8} {brg[1]:<28} {brg[5]:<8} {brg[6]}")
+    print("-" * 72)
+
+    print("\n--- PERINGATAN KADALUARSA (<= 30 HARI) ---")
+    cek_kadaluarsa_barang()
+    print("=" * 72)
 
 def ganti_password_sendiri():
     print("\n=== GANTI PASSWORD SENDIRI ===")
@@ -489,7 +629,6 @@ def ganti_password_sendiri():
         print("❌ Data pengguna tidak ditemukan!")
         return
 
-    # Verifikasi & sinkronisasi password lama langsung di awal
     password_lama = getpass.getpass("Masukkan Password Lama: ").strip()
     if password_lama == "":
         print("❌ Password lama tidak boleh kosong!")
@@ -519,112 +658,306 @@ def ganti_password_sendiri():
     simpan_data(FILE_PENGGUNA, daftar_pengguna)
     catat_log_aktivitas("GANTI_PASSWORD_SENDIRI")
     print("✅ Password Anda berhasil diperbarui!")
-
+    
 # ==========================================
 # 5B. KELOLA DATA KATEGORI
 # ==========================================
-def tampilkan_data_kategori():
-    print("\n" + "=" * 15 + " DAFTAR KATEGORI BARANG " + "=" * 15)
+def is_kategori_aktif(baris_kategori):
+    if len(baris_kategori) < 3:
+        return True
+    return baris_kategori[2].strip().lower() == "aktif"
+
+
+def tampilkan_data_kategori(hanya_aktif=False):
     daftar_kategori = muat_data(FILE_KATEGORI)
+    print("\n=== DAFTAR KATEGORI BARANG ===")
     if len(daftar_kategori) == 0:
-        print("Belum ada data kategori tersimpan.")
+        print("Belum ada data kategori.")
         return
 
-    daftar_barang = muat_data(FILE_BARANG)
-    print(f"{'No.':<5} {'Kode':<10} {'Nama Kategori':<25} {'Jml Barang':<10}")
-    print("-" * 55)
-    for nomor, kat in enumerate(daftar_kategori, start=1):
+    print("-" * 52)
+    print(f"{'ID':<10} {'Nama Kategori':<25} {'Status':<12}")
+    print("-" * 52)
+    ada_data = False
+    for kat in daftar_kategori:
         if len(kat) >= 2:
-            jml_brg = sum(1 for brg in daftar_barang if len(brg) >= 3 and brg[2].lower() == kat[1].lower())
-            print(f"{nomor:<5} {kat[0]:<10} {kat[1]:<25} {jml_brg:<10}")
-    print("-" * 55)
-
-
-def pilih_kategori_barang(pesan="Pilih nomor kategori: "):
-    while True:
-        daftar_kategori = muat_data(FILE_KATEGORI)
-        print("\n--- Pilih Kategori Tersedia ---")
-        for nomor, kat in enumerate(daftar_kategori, start=1):
-            if len(kat) >= 2:
-                print(f"{nomor}. {kat[0]} ({kat[1]})")
-        print("0. + Tambah Kategori Baru")
-
-        pilihan = input_angka(pesan, batas_bawah=0)
-        if pilihan == 0:
-            tambah_data_kategori()
-            continue
-        elif 1 <= pilihan <= len(daftar_kategori):
-            return daftar_kategori[pilihan - 1][1]
-        else:
-            print(f"❌ Pilihan tidak valid! Masukkan angka 0 sampai {len(daftar_kategori)}.")
+            status = kat[2].upper() if len(kat) >= 3 else "AKTIF"
+            if hanya_aktif and status != "AKTIF":
+                continue
+            print(f"{kat[0]:<10} {kat[1]:<25} {status:<12}")
+            ada_data = True
+    if not ada_data:
+        print("Tidak ada data kategori yang sesuai.")
+    print("-" * 52)
 
 
 def tambah_data_kategori():
     print("\n=== TAMBAH DATA KATEGORI ===")
-    pilihan_awal = input("Tekan [Enter] untuk lanjut atau ketik [B]atal: ").strip().lower()
-    if pilihan_awal == "b":
-        print("❌ Penambahan kategori dibatalkan.")
-        return
-
     daftar_kategori = muat_data(FILE_KATEGORI)
-    nama_kategori = input_teks_valid("Masukkan Nama Kategori Baru: ")
 
-    if any(len(kat) >= 2 and kat[1].lower() == nama_kategori.lower() for kat in daftar_kategori):
-        print(f"❌ Kategori '{nama_kategori}' sudah ada!")
+    while True:
+        nama_baru = input("Masukkan Nama Kategori baru (atau [B]atal): ").strip()
+        if nama_baru.upper() == "B":
+            print("❌ Tambah kategori dibatalkan.")
+            return
+        if nama_baru == "":
+            print("❌ Nama kategori tidak boleh kosong!")
+            continue
+        if "|" in nama_baru:
+            print("❌ Nama kategori tidak boleh mengandung tanda '|'!")
+            continue
+
+        duplikat = any(k[1].lower() == nama_baru.lower() for k in daftar_kategori if len(k) >= 2)
+        if duplikat:
+            print("❌ Nama kategori sudah terdaftar!")
+            continue
+        break
+
+    id_baru = buat_id_otomatis(FILE_KATEGORI, "KAT")
+    daftar_kategori.append([id_baru, nama_baru, "aktif"])
+    simpan_data(FILE_KATEGORI, daftar_kategori)
+    catat_log_aktivitas(f"TAMBAH_KATEGORI {id_baru} ({nama_baru})")
+    print(f"✅ Kategori '{nama_baru}' berhasil ditambahkan dengan ID {id_baru}!")
+
+
+def edit_data_kategori():
+    print("\n=== EDIT DATA KATEGORI ===")
+    daftar_kategori = muat_data(FILE_KATEGORI)
+    if len(daftar_kategori) == 0:
+        print("Belum ada data kategori.")
         return
 
-    kode_kategori_baru = buat_id_otomatis(FILE_KATEGORI, "KAT")
-    konfirmasi = input(f"Yakin menambahkan kategori '{nama_kategori}' ({kode_kategori_baru})? (y/n): ").strip().lower()
-    if konfirmasi == "y":
-        tambah_data(FILE_KATEGORI, [kode_kategori_baru, nama_kategori])
-        catat_log_aktivitas(f"TAMBAH_KATEGORI {kode_kategori_baru} ({nama_kategori})")
-        print(f"✅ Kategori '{nama_kategori}' berhasil ditambahkan dengan kode {kode_kategori_baru}!")
+    tampilkan_data_kategori()
+    id_target = input("Masukkan ID Kategori yang ingin diedit (atau [B]atal): ").strip().upper()
+    if id_target == "B":
+        print("❌ Edit kategori dibatalkan.")
+        return
+
+    indeks_target = -1
+    for i, kat in enumerate(daftar_kategori):
+        if len(kat) >= 2 and kat[0].upper() == id_target:
+            indeks_target = i
+            break
+
+    if indeks_target == -1:
+        print("❌ ID Kategori tidak ditemukan!")
+        return
+
+    nama_lama = daftar_kategori[indeks_target][1]
+    print(f"Nama Kategori saat ini: {nama_lama}")
+
+    while True:
+        nama_baru = input("Masukkan Nama Kategori baru (Enter untuk batal): ").strip()
+        if nama_baru == "":
+            print("❌ Perubahan dibatalkan.")
+            return
+        if "|" in nama_baru:
+            print("❌ Nama kategori tidak boleh mengandung tanda '|'!")
+            continue
+
+        duplikat = any(
+            k[1].lower() == nama_baru.lower() and idx != indeks_target
+            for idx, k in enumerate(daftar_kategori) if len(k) >= 2
+        )
+        if duplikat:
+            print("❌ Nama kategori tersebut sudah digunakan!")
+            continue
+        break
+
+    if len(daftar_kategori[indeks_target]) < 3:
+        daftar_kategori[indeks_target].append("aktif")
+
+    daftar_kategori[indeks_target][1] = nama_baru
+    simpan_data(FILE_KATEGORI, daftar_kategori)
+
+    daftar_barang = muat_data(FILE_BARANG)
+    jumlah_barang_diubah = 0
+    for brg in daftar_barang:
+        if len(brg) >= 3 and brg[2].lower() == nama_lama.lower():
+            brg[2] = nama_baru
+            jumlah_barang_diubah += 1
+    if jumlah_barang_diubah > 0:
+        simpan_data(FILE_BARANG, daftar_barang)
+
+    catat_log_aktivitas(f"EDIT_KATEGORI {id_target} ('{nama_lama}' -> '{nama_baru}')")
+    print(f"✅ Kategori berhasil diubah menjadi '{nama_baru}' ({jumlah_barang_diubah} barang ikut diperbarui).")
+
+
+def ubah_status_kategori():
+    print("\n=== NONAKTIFKAN / AKTIFKAN KATEGORI ===")
+    daftar_kategori = muat_data(FILE_KATEGORI)
+    if len(daftar_kategori) == 0:
+        print("Belum ada data kategori.")
+        return
+
+    tampilkan_data_kategori()
+    id_target = input("Masukkan ID Kategori yang ingin diubah statusnya (atau [B]atal): ").strip().upper()
+    if id_target == "B":
+        print("❌ Proses dibatalkan.")
+        return
+
+    indeks_target = -1
+    for i, kat in enumerate(daftar_kategori):
+        if len(kat) >= 2 and kat[0].upper() == id_target:
+            indeks_target = i
+            break
+
+    if indeks_target == -1:
+        print("❌ ID Kategori tidak ditemukan!")
+        return
+
+    if len(daftar_kategori[indeks_target]) < 3:
+        daftar_kategori[indeks_target].append("aktif")
+
+    nama_kat = daftar_kategori[indeks_target][1]
+    status_lama = daftar_kategori[indeks_target][2].lower()
+    daftar_barang = muat_data(FILE_BARANG)
+
+    if status_lama == "aktif":
+        barang_terkait = [
+            b for b in daftar_barang
+            if len(b) >= 3 and b[2].lower() == nama_kat.lower() and is_barang_aktif(b)
+        ]
+        if len(barang_terkait) > 0:
+            print(f"⚠️ Peringatan: Terdapat {len(barang_terkait)} barang aktif dalam kategori '{nama_kat}'.")
+            print("   Menonaktifkan kategori akan otomatis menonaktifkan seluruh barang tersebut.")
+            konfirm_paksa = input("Lanjutkan nonaktifkan kategori & seluruh barangnya? (y/n): ").strip().lower()
+            if konfirm_paksa != "y":
+                print("❌ Penonaktifan dibatalkan.")
+                return
+        status_baru = "nonaktif"
     else:
-        print("❌ Penambahan kategori dibatalkan.")
+        status_baru = "aktif"
+
+    # 1. Ubah status kategori
+    daftar_kategori[indeks_target][2] = status_baru
+    simpan_data(FILE_KATEGORI, daftar_kategori)
+
+    # 2. Ikut ubah status seluruh barang dalam kategori tersebut
+    jumlah_barang_terubah = 0
+    for brg in daftar_barang:
+        if len(brg) >= 3 and brg[2].lower() == nama_kat.lower():
+            if len(brg) < 8:
+                brg.append(status_baru)
+                jumlah_barang_terubah += 1
+            elif brg[7].lower() != status_baru:
+                brg[7] = status_baru
+                jumlah_barang_terubah += 1
+
+    if jumlah_barang_terubah > 0:
+        simpan_data(FILE_BARANG, daftar_barang)
+
+    catat_log_aktivitas(f"STATUS_KATEGORI {id_target} ({nama_kat}) -> {status_baru.upper()} ({jumlah_barang_terubah} barang)")
+    print(f"✅ Status kategori '{nama_kat}' diubah menjadi {status_baru.upper()} ({jumlah_barang_terubah} barang ikut diperbarui).")
 
 # ==========================================
 # 6. KELOLA DATA BARANG
 # ==========================================
+def pilih_kategori_aktif(kategori_lama=None):
+    while True:
+        daftar_kategori_aktif = [
+            kat for kat in muat_data(FILE_KATEGORI)
+            if len(kat) >= 2 and is_kategori_aktif(kat)
+        ]
+
+        print("\nPilih Kategori Aktif:")
+        for idx, kat in enumerate(daftar_kategori_aktif, start=1):
+            print(f"  {idx}. {kat[1]}")
+        print("  0. + Tambah Kategori Baru")
+
+        if kategori_lama is not None:
+            pilihan = input(f"Pilih nomor kategori (Enter untuk tetap '{kategori_lama}', atau [B]atal): ").strip()
+            if pilihan == "":
+                return kategori_lama
+        else:
+            pilihan = input("Pilih nomor kategori (atau [B]atal): ").strip()
+
+        if pilihan.upper() == "B":
+            return None
+
+        if pilihan == "0":
+            tambah_data_kategori()
+            continue
+
+        if pilihan.isdigit():
+            nomor = int(pilihan)
+            if 1 <= nomor <= len(daftar_kategori_aktif):
+                return daftar_kategori_aktif[nomor - 1][1]
+
+        print(f"❌ Pilihan tidak valid! Masukkan angka 0 sampai {len(daftar_kategori_aktif)}.")
+
 def tambah_data_barang():
-    print("\n=== Menambahkan Data Barang ===")
-    pilihan_awal = input("Tekan [Enter] untuk lanjut atau ketik [B]atal: ").strip().lower()
-    if pilihan_awal == "b":
-        print("❌ Penambahan barang dibatalkan.")
+    print("\n=== TAMBAH DATA BARANG ===")
+    daftar_barang = muat_data(FILE_BARANG)
+
+    while True:
+        nama_barang = input("Nama Barang (atau [B]atal): ").strip()
+        if nama_barang.upper() == "B":
+            print("❌ Tambah barang dibatalkan.")
+            return
+        if nama_barang == "":
+            print("❌ Nama barang tidak boleh kosong!")
+            continue
+        if "|" in nama_barang:
+            print("❌ Nama barang tidak boleh mengandung tanda '|'!")
+            continue
+        if any(b[1].lower() == nama_barang.lower() for b in daftar_barang if len(b) >= 2):
+            print("❌ Nama barang sudah terdaftar!")
+            continue
+        break
+
+    kategori = pilih_kategori_aktif()
+    if kategori is None:
+        print("❌ Tambah barang dibatalkan.")
         return
 
-    nama_barang = input_teks_valid("Masukkan Nama Barang: ")
-    kategori_barang = pilih_kategori_barang("Pilih nomor Kategori Barang: ")
-    harga_beli = input_angka("Masukkan Harga Beli / Modal (> 0): Rp ", batas_bawah=1)
-    saran_harga_jual = hitung_harga_jual_otomatis(harga_beli)
-    laba_saran = saran_harga_jual - harga_beli
-    persen_aktual = (laba_saran / harga_beli) * 100
+    while True:
+        harga_beli_str = input("Harga Beli (Rp) (atau [B]atal): ").strip()
+        if harga_beli_str.upper() == "B":
+            print("❌ Tambah barang dibatalkan.")
+            return
+        if not harga_beli_str.isdigit() or int(harga_beli_str) <= 0:
+            print("❌ Harga beli harus berupa angka positif (> 0)!")
+            continue
+        harga_beli = int(harga_beli_str)
+        break
 
-    print(
-        f"💡 Saran Harga Jual (+10% bulat): {format_rupiah(saran_harga_jual)} "
-        f"(Laba: {format_rupiah(laba_saran)} / {persen_aktual:.1f}%)"
-    )
+    harga_saran = hitung_harga_jual_otomatis(harga_beli)
+    laba_saran = harga_saran - harga_beli
+    persen_saran = (laba_saran / harga_beli) * 100
+    print(f"💡 Saran Harga Jual (+10% bulat): {format_rupiah(harga_saran)} (Laba: {format_rupiah(laba_saran)} / {persen_saran:.1f}%)")
 
-    pakai_saran = input("Gunakan saran harga jual ini? (y/n): ").strip().lower()
+    pakai_saran = input("Gunakan saran harga jual otomatis tersebut? (y/n): ").strip().lower()
     if pakai_saran == "y":
-        harga_jual = saran_harga_jual
+        harga_jual = harga_saran
     else:
-        harga_jual = input_angka("Masukkan Harga Jual Toko (> 0): Rp ", batas_bawah=1)
+        while True:
+            harga_jual_str = input("Harga Jual Manual (Rp) (atau [B]atal): ").strip()
+            if harga_jual_str.upper() == "B":
+                print("❌ Tambah barang dibatalkan.")
+                return
+            if not harga_jual_str.isdigit() or int(harga_jual_str) < harga_beli:
+                print("❌ Harga jual harus angka dan tidak boleh lebih kecil dari harga beli!")
+                continue
+            harga_jual = int(harga_jual_str)
+            break
 
-    minimal_stok = input_angka("Masukkan Minimal Stok (>= 0): ", batas_bawah=0)
+    while True:
+        stok_min_str = input("Batas Stok Minimum (atau [B]atal): ").strip()
+        if stok_min_str.upper() == "B":
+            print("❌ Tambah barang dibatalkan.")
+            return
+        if not stok_min_str.isdigit() or int(stok_min_str) < 0:
+            print("❌ Batas stok minimum harus berupa angka >= 0!")
+            continue
+        stok_min = int(stok_min_str)
+        break
 
-    kode_barang_baru = buat_id_otomatis(FILE_BARANG, "BRG")
-    konfirmasi_tambah = input(
-        f"Yakin menambahkan '{nama_barang}' [{kategori_barang}] (Beli: {format_rupiah(harga_beli)} | Jual: {format_rupiah(harga_jual)}) dengan kode {kode_barang_baru}? (y/n): "
-    ).strip().lower()
-
-    if konfirmasi_tambah == "y":
-        baris_barang_baru = [kode_barang_baru, nama_barang, kategori_barang, harga_beli, harga_jual, 0, minimal_stok, "aktif"]
-        tambah_data(FILE_BARANG, baris_barang_baru)
-        catat_log_aktivitas(f"TAMBAH_BARANG {kode_barang_baru} ({nama_barang})")
-        print(f"✅ Data barang '{nama_barang}' berhasil ditambahkan dengan kode {kode_barang_baru}!")
-    else:
-        print("❌ Penambahan barang dibatalkan.")
-
+    id_baru = buat_id_otomatis(FILE_BARANG, "BRG")
+    daftar_barang.append([id_baru, nama_barang, kategori, harga_beli, harga_jual, 0, stok_min, "aktif"])
+    simpan_data(FILE_BARANG, daftar_barang)
+    catat_log_aktivitas(f"TAMBAH_BARANG {id_baru} ({nama_barang} - {kategori})")
+    print(f"✅ Barang '{nama_barang}' berhasil ditambahkan dengan ID {id_baru}!")
 
 def cetak_tabel_barang(daftar_barang_tampil):
     print(f"\n{'Kode':<8} {'Nama Barang':<22} {'Kategori':<13} {'H. Beli':<13} {'H. Jual':<13} {'Stok':<9} {'Min':<8} {'Status':<11}")
@@ -695,112 +1028,138 @@ def searching_data_barang():
         return
 
     print("\n" + "=" * 35 + " SEARCHING DATA BARANG " + "=" * 37)
-    kata_kunci = input("Masukkan Kode/Nama Barang (kosongkan untuk semua) atau [B]atal: ").strip().lower()
-    if kata_kunci == "b":
+    kata_kunci_raw = input("Masukkan Kode/Nama Barang (Enter untuk semua, ketik 0 untuk Batal): ").strip()
+    if kata_kunci_raw == "0":
         print("❌ Pencarian barang dibatalkan.")
         return
+    kata_kunci = kata_kunci_raw.lower()
 
-    filter_kategori = input("Filter Kategori (kosongkan untuk semua kategori): ").strip().lower()
+    # Ambil daftar kategori aktif saja dari kategori.txt
+    daftar_kategori_aktif = [
+        kat[1] for kat in muat_data(FILE_KATEGORI)
+        if len(kat) >= 2 and is_kategori_aktif(kat)
+    ]
+    peta_kategori_aktif = {k.lower() for k in daftar_kategori_aktif}
+
+    print("\n--- Filter Kategori (Hanya Kategori Aktif) ---")
+    print("0. Semua Kategori Aktif")
+    for idx, nama_kat in enumerate(daftar_kategori_aktif, start=1):
+        print(f"{idx}. {nama_kat}")
+
+    filter_kategori = ""
+    while True:
+        pil_kat = input("Pilih nomor kategori (Enter/0 untuk semua): ").strip()
+        if pil_kat == "" or pil_kat == "0":
+            filter_kategori = ""
+            break
+        if pil_kat.isdigit() and 1 <= int(pil_kat) <= len(daftar_kategori_aktif):
+            filter_kategori = daftar_kategori_aktif[int(pil_kat) - 1].lower()
+            break
+        print(f"❌ Pilihan tidak valid! Masukkan angka 0 sampai {len(daftar_kategori_aktif)}.")
 
     hasil_pencarian = []
     for baris_barang in daftar_barang:
         if len(baris_barang) < 7:
             continue
-        if role_aktif != "admin" and not is_barang_aktif(baris_barang):
+        # Barang nonaktif tidak tampil
+        if not is_barang_aktif(baris_barang):
             continue
 
         kode_barang = baris_barang[0]
         nama_barang = baris_barang[1]
         kategori_barang = baris_barang[2]
 
+        # Pastikan barang berasal dari kategori yang aktif
+        if kategori_barang.lower() not in peta_kategori_aktif:
+            continue
+
         cocok_kata = (kata_kunci in kode_barang.lower()) or (kata_kunci in nama_barang.lower())
-        cocok_kategori = (filter_kategori == "") or (filter_kategori in kategori_barang.lower())
+        cocok_kategori = (filter_kategori == "") or (filter_kategori == kategori_barang.lower())
+
         if cocok_kata and cocok_kategori:
             hasil_pencarian.append(baris_barang)
 
     if len(hasil_pencarian) == 0:
-        print("❌ Tidak ditemukan barang yang sesuai.")
+        print("❌ Tidak ditemukan barang aktif yang sesuai.")
         return
 
-    print(f"✅ Ditemukan {len(hasil_pencarian)} barang:")
+    print(f"\n✅ Ditemukan {len(hasil_pencarian)} barang:")
     cetak_tabel_barang(hasil_pencarian)
-
 
 
 def edit_data_barang():
     print("\n=== EDIT DATA BARANG ===")
     daftar_barang = muat_data(FILE_BARANG)
     if len(daftar_barang) == 0:
-        print("Belum ada data barang di sistem.")
+        print("Belum ada data barang.")
         return
 
+    urutkan_dan_tampilkan_barang()
+    kode_target = input("Masukkan Kode Barang yang ingin diedit (atau [B]atal): ").strip().upper()
+    if kode_target == "B":
+        print("❌ Edit barang dibatalkan.")
+        return
+
+    indeks = cari_indeks_barang(daftar_barang, kode_target)
+    if indeks == -1:
+        print("❌ Kode barang tidak ditemukan!")
+        return
+
+    barang = daftar_barang[indeks]
+    print(f"\nMengedit Identitas Barang: {barang[0]} - {barang[1]}")
+    print("(Tekan Enter jika tidak ingin mengubah data tersebut)")
+
+    # 1. Edit Nama Barang
     while True:
-        print("Navigasi Cepat: [L]ihat Daftar | [B]atal Edit")
-        kode_barang_target = input("Masukkan Kode Barang yang ingin diedit: ").strip().upper()
-        if kode_barang_target == "L":
-            urutkan_dan_tampilkan_barang()
+        nama_baru = input(f"Nama Barang [{barang[1]}]: ").strip()
+        if nama_baru == "":
+            nama_baru = barang[1]
+            break
+        if "|" in nama_baru:
+            print("❌ Nama barang tidak boleh mengandung tanda '|'!")
             continue
-        if kode_barang_target == "B":
-            print("❌ Edit data barang dibatalkan.")
-            return
-        if kode_barang_target == "":
-            print("❌ Kode Barang tidak boleh kosong!")
-            continue
-
-        nomor_baris_target = cari_indeks_barang(daftar_barang, kode_barang_target)
-
-        if nomor_baris_target == -1:
-            print("❌ Kode Barang tidak ditemukan! Silakan masukkan ulang.")
+        if any(b[1].lower() == nama_baru.lower() and idx != indeks for idx, b in enumerate(daftar_barang) if len(b) >= 2):
+            print("❌ Nama barang sudah digunakan produk lain!")
             continue
         break
 
-    baris_target = daftar_barang[nomor_baris_target]
-    nama_baru = baris_target[1]
-    kategori_baru = baris_target[2]
-    minimal_stok_baru = int(baris_target[6])
+    # 2. Edit Kategori (Hanya menampilkan kategori aktif)
+    kategori_baru = pilih_kategori_aktif(kategori_lama=barang[2])
+    if kategori_baru is None:
+        print("❌ Edit barang dibatalkan.")
+        return
 
-    perubahan_terjadi = False
-
+    # 3. Edit Stok Minimum
     while True:
-        print(f"\n=== Edit Identitas Barang [{kode_barang_target}] ===")
-        print(f"1. Nama Barang   : {nama_baru}")
-        print(f"2. Kategori      : {kategori_baru}")
-        print(f"3. Batas Minimum : {minimal_stok_baru}")
-        print("4. Simpan Perubahan")
-        print("0. Batal / Keluar")
+        smin_str = input(f"Stok Minimum [{barang[6]}]: ").strip()
+        if smin_str == "":
+            stok_min_baru = int(barang[6])
+            break
+        if not smin_str.isdigit() or int(smin_str) < 0:
+            print("❌ Stok minimum harus berupa angka >= 0!")
+            continue
+        stok_min_baru = int(smin_str)
+        break
 
-        pilihan_edit = input("Pilih menu edit (0-4): ").strip()
+    konfirmasi = input(f"\nSimpan perubahan data '{nama_baru}'? (y/n): ").strip().lower()
+    if konfirmasi != "y":
+        print("❌ Edit barang dibatalkan.")
+        return
 
-        if pilihan_edit == "1":
-            nama_baru = input_teks_valid("Masukkan Nama Barang Baru: ")
-            perubahan_terjadi = True
-        elif pilihan_edit == "2":
-            kategori_baru = pilih_kategori_barang("Pilih nomor Kategori Baru: ")
-            perubahan_terjadi = True
-        elif pilihan_edit == "3":
-            minimal_stok_baru = input_angka("Masukkan Batas Minimum Baru (>= 0): ", batas_bawah=0)
-            perubahan_terjadi = True
-        elif pilihan_edit == "4":
-            if not perubahan_terjadi:
-                print("⚠️ Tidak ada perubahan data yang dibuat.")
-                return
-
-            konfirmasi_edit = input("Apakah Anda yakin ingin menyimpan perubahan ini? (y/n): ").strip().lower()
-            if konfirmasi_edit == "y":
-                daftar_barang[nomor_baris_target][1] = nama_baru
-                daftar_barang[nomor_baris_target][2] = kategori_baru
-                daftar_barang[nomor_baris_target][6] = minimal_stok_baru
-                simpan_data(FILE_BARANG, daftar_barang)
-                catat_log_aktivitas(f"EDIT_BARANG {kode_barang_target}")
-                print("✅ Data barang berhasil diperbarui!")
-            else:
-                print("❌ Perubahan data barang dibatalkan.")
-            return
-        elif pilihan_edit == "0":
-            print("❌ Edit data barang dibatalkan.")
-            return
-        else:
-            print("❌ Pilihan tidak valid!")
+    status_sekarang = barang[7] if len(barang) >= 8 else "aktif"
+    daftar_barang[indeks] = [
+        barang[0],
+        nama_baru,
+        kategori_baru,
+        barang[3],      # Harga beli tetap
+        barang[4],      # Harga jual tetap
+        barang[5],      # Stok sekarang tetap
+        stok_min_baru,
+        status_sekarang,
+    ]
+    simpan_data(FILE_BARANG, daftar_barang)
+    catat_log_aktivitas(f"EDIT_BARANG {kode_target} ({nama_baru})")
+    print(f"✅ Data barang {kode_target} berhasil diperbarui!")
 
 def hapus_data_barang():
     print("\n=== ARSIPKAN / NONAKTIFKAN DATA BARANG ===")
@@ -870,6 +1229,16 @@ def aktifkan_kembali_barang():
     nomor_baris = cari_indeks_barang(daftar_barang, kode_target)
     if nomor_baris == -1 or is_barang_aktif(daftar_barang[nomor_baris]):
         print("❌ Kode barang tidak ditemukan di daftar arsip nonaktif!")
+        return
+
+    # Cek apakah kategori barang tersebut masih aktif
+    kategori_barang = daftar_barang[nomor_baris][2]
+    kategori_valid = any(
+        kat[1].lower() == kategori_barang.lower() and is_kategori_aktif(kat)
+        for kat in muat_data(FILE_KATEGORI) if len(kat) >= 2
+    )
+    if not kategori_valid:
+        print(f"❌ Gagal! Kategori '{kategori_barang}' masih berstatus NONAKTIF. Aktifkan kategorinya terlebih dahulu.")
         return
 
     daftar_barang[nomor_baris][7] = "aktif"
@@ -964,6 +1333,9 @@ def catat_barang_masuk():
 
     laba_baru = harga_jual_baru - harga_beli_baru
     persen_laba_baru = (laba_baru / harga_beli_baru) * 100 if harga_beli_baru > 0 else 0
+
+    laba_lama = harga_jual_lama - harga_beli_lama
+    persen_laba_lama = (laba_lama / harga_beli_lama) * 100 if harga_beli_lama > 0 else 0
 
     id_masuk_baru = buat_id_otomatis(FILE_BARANG_MASUK, "MSK")
     tanggal_hari_ini = datetime.now().strftime("%Y-%m-%d")
@@ -1094,76 +1466,54 @@ def lihat_kartu_stok():
             continue
         break
 
+    peta_jam = {}
+    for baris_log in muat_data(FILE_LOG_AKTIVITAS):
+        if len(baris_log) >= 4:
+            kata = baris_log[3].split(" ")
+            if len(kata) > 1 and kata[0] in ("BARANG_MASUK", "BARANG_KELUAR", "TRANSAKSI"):
+                peta_jam[kata[1]] = baris_log[1]
+
     daftar_riwayat = []
 
     for baris_masuk in muat_data(FILE_BARANG_MASUK):
         if len(baris_masuk) >= 6 and baris_masuk[2] == kode_barang_target:
-            daftar_riwayat.append((baris_masuk[1], 1, "MASUK", baris_masuk[0], f"+{baris_masuk[3]}", f"Pemasok: {baris_masuk[4]}"))
+            id_ref = baris_masuk[0]
+            daftar_riwayat.append((baris_masuk[1], peta_jam.get(id_ref, ""), "MASUK", id_ref, f"+{baris_masuk[3]}", f"Pemasok: {baris_masuk[4]}", baris_masuk[5]))
 
     for baris_keluar in muat_data(FILE_BARANG_KELUAR):
         if len(baris_keluar) >= 7 and baris_keluar[2] == kode_barang_target:
-            daftar_riwayat.append((baris_keluar[1], 2, "KELUAR", baris_keluar[0], f"-{baris_keluar[3]}", f"{baris_keluar[4]}: {baris_keluar[5]}"))
+            id_ref = baris_keluar[0]
+            daftar_riwayat.append((baris_keluar[1], peta_jam.get(id_ref, ""), "KELUAR", id_ref, f"-{baris_keluar[3]}", f"{baris_keluar[4]}: {baris_keluar[5]}", baris_keluar[6]))
 
-    peta_tanggal_transaksi = {}
+    peta_trx = {}
     for baris_transaksi in muat_data(FILE_TRANSAKSI):
-        if len(baris_transaksi) >= 2:
-            peta_tanggal_transaksi[baris_transaksi[0]] = baris_transaksi[1]
+        if len(baris_transaksi) >= 4:
+            peta_trx[baris_transaksi[0]] = (baris_transaksi[1], baris_transaksi[2], baris_transaksi[3])
 
     for baris_detail in muat_data(FILE_DETAIL_TRANSAKSI):
         if len(baris_detail) >= 5 and baris_detail[1] == kode_barang_target:
-            tanggal_transaksi = peta_tanggal_transaksi.get(baris_detail[0], "0000-00-00")
-            daftar_riwayat.append((tanggal_transaksi, 3, "TERJUAL", baris_detail[0], f"-{baris_detail[4]}", "Penjualan Kasir"))
+            id_ref = baris_detail[0]
+            tgl_tx, jam_tx, kasir_tx = peta_trx.get(id_ref, ("0000-00-00", "", "-"))
+            daftar_riwayat.append((tgl_tx, jam_tx, "TERJUAL", id_ref, f"-{baris_detail[4]}", "Penjualan Kasir", kasir_tx))
 
-    daftar_riwayat.sort(key=lambda item: (item[0], item[1], item[3]))
+    daftar_riwayat.sort(key=lambda item: (item[0], item[1], item[3]), reverse=True)
 
-        # Letakkan kode ini di dalam lihat_kartu_stok(), tepat sebelum mencetak daftar_riwayat
-    hari_ini = datetime.now().date()
-    batch_aktif = [
-        b for b in muat_data(FILE_BARANG_MASUK)
-        if len(b) >= 8 and b == kode_barang_target and int(b) > 0
-    ]
-    batch_aktif.sort(key=lambda b: ("9999-12-31" if b == "NONE" else b, b))
+    print("\n" + "=" * 98)
+    print(f"KARTU STOK    : {info_barang[1]} ({kode_barang_target}) | Kategori: {info_barang[2]}")
+    print(f"STOK SAAT INI : {info_barang[5]} pcs (Status: {hitung_status_stok(info_barang[5], info_barang[6])})")
+    print("=" * 98)
+    print(f"{'Tanggal':<12} {'Jam':<10} {'Jenis':<9} {'Ref ID':<9} {'Jumlah':<8} {'Keterangan':<32} {'Petugas'}")
+    print("-" * 98)
 
-    print("\n" + "=" * 78)
-    print(f"KARTU STOK    : {info_barang} ({kode_barang_target}) | Kategori: {info_barang}")
-    print(f"STOK SAAT INI : {info_barang} pcs (Status: {hitung_status_stok(info_barang, info_barang)})")
-    print("=" * 78)
-
-    print("\n--- RINCIAN STOK PER BATCH (URUT FEFO) ---")
-    print("-" * 78)
-    if len(batch_aktif) == 0:
-        print("Tidak ada sisa stok batch aktif.")
-    else:
-        print(f"{'Batch ID':<12} {'Tgl Masuk':<14} {'Sisa Stok':<13} {'Kadaluarsa':<16} {'Status Batch'}")
-        print("-" * 78)
-        for b in batch_aktif:
-            tgl_exp_db = b
-            if tgl_exp_db == "NONE":
-                tgl_exp_tampil = "Tidak Ada"
-                status_batch = "AMAN"
-            else:
-                tgl_exp_tampil = format_tanggal(tgl_exp_db)
-                dt_exp = datetime.strptime(tgl_exp_db, "%Y-%m-%d").date()
-                if dt_exp < hari_ini:
-                    status_batch = "EXPIRED (DIBLOKIR)"
-                elif (dt_exp - hari_ini).days <= 30:
-                    status_batch = f"HAMPIR EXP ({(dt_exp - hari_ini).days} hr)"
-                else:
-                    status_batch = "AMAN"
-            print(f"{b:<12} {format_tanggal(b):<14} {b + ' pcs':<13} {tgl_exp_tampil:<16} {status_batch}")
-    print("-" * 78)
-
-    print("\n--- RIWAYAT MUTASI STOK ---")
-    print("-" * 78)
-    print(f"{'Tanggal':<12} {'Jenis':<10} {'Ref ID':<10} {'Mutasi':<8} {'Keterangan':<34}")
-    print("-" * 78)
     if len(daftar_riwayat) == 0:
         print("Belum ada riwayat mutasi stok untuk barang ini.")
     else:
-        for tanggal_db, _, jenis_mutasi, id_referensi, jumlah_mutasi, keterangan_mutasi in daftar_riwayat:
+        for tanggal_db, jam_tampil, jenis_mutasi, id_ref, jumlah_mutasi, keterangan_mutasi, petugas in daftar_riwayat:
             tanggal_tampil = format_tanggal(tanggal_db)
-            print(f"{tanggal_tampil:<12} {jenis_mutasi:<10} {id_referensi:<10} {jumlah_mutasi:<8} {keterangan_mutasi:<34}")
-    print("-" * 78)
+            print(f"{tanggal_tampil:<12} {jam_tampil:<10} {jenis_mutasi:<9} {id_ref:<9} {jumlah_mutasi:<8} {keterangan_mutasi:<32} {petugas}")
+
+    print("=" * 98)
+
 
 # ==========================================
 # 8. TRANSAKSI PENJUALAN & STRUK
@@ -1268,7 +1618,8 @@ def tambah_data_transaksi():
                     continue
                 barang_terpilih = daftar_cocok[pilih_barang - 1]
 
-            kode_brg, nama_brg, _, _, harga_str, stok_str = barang_terpilih[:6]
+            kode_brg, nama_brg, _, harga_beli_str, harga_str, stok_str = barang_terpilih[:6]
+            harga_beli_brg = int(harga_beli_str)
             harga_brg = int(harga_str)
             stok_brg = int(stok_str)
 
@@ -1308,6 +1659,7 @@ def tambah_data_transaksi():
                 keranjang_belanja.append({
                     "kode": kode_brg,
                     "nama": nama_brg,
+                    "harga_beli": harga_beli_brg,
                     "harga": harga_brg,
                     "qty": jumlah_beli,
                     "subtotal": jumlah_beli * harga_brg,
@@ -1422,9 +1774,18 @@ def tambah_data_transaksi():
         # Format transaksi.txt: [0]=no_trx, [1]=tanggal, [2]=waktu, [3]=kasir, [4]=total, [5]=bayar, [6]=kembalian, [7]=metode
         tambah_data(FILE_TRANSAKSI, [id_transaksi_baru, tanggal_hari_ini, jam_sekarang, user_aktif, total_bayar, uang_bayar, kembalian, metode_bayar])
 
-        # Format detail_transaksi.txt: [0]=no_transaksi, [1]=kode_barang, [2]=nama_barang, [3]=harga, [4]=jumlah, [5]=subtotal
+        # Format detail_transaksi.txt: [0]=no_trx, [1]=kode_brg, [2]=nama_brg, [3]=harga_jual, [4]=qty, [5]=subtotal, [6]=harga_beli
         for item in keranjang_belanja:
-            tambah_data(FILE_DETAIL_TRANSAKSI, [id_transaksi_baru, item["kode"], item["nama"], item["harga"], item["qty"], item["subtotal"]])
+            tambah_data(FILE_DETAIL_TRANSAKSI, [
+                id_transaksi_baru,
+                item["kode"],
+                item["nama"],
+                item["harga"],
+                item["qty"],
+                item["subtotal"],
+                item["harga_beli"]
+            ])
+
 
         catat_log_aktivitas(f"TRANSAKSI {id_transaksi_baru} ({metode_bayar})")
         cetak_struk_digital(id_transaksi_baru)
@@ -1474,7 +1835,7 @@ def cetak_struk_digital(id_transaksi):
     ]
 
     for detail in daftar_detail:
-        _, _, nama_brg, harga_brg, qty_brg, sub_brg = detail
+        _, _, nama_brg, harga_brg, qty_brg, sub_brg = detail[:6]
         harga_fmt = f"{int(harga_brg):,}".replace(",", ".")
         sub_fmt = f"{int(sub_brg):,}".replace(",", ".")
         baris_struk.append(f"{nama_brg}")
@@ -1646,7 +2007,7 @@ def laporan_penjualan():
         rekap_kasir[username_kasir]["jumlah"] += 1
         rekap_kasir[username_kasir]["total"] += int(trx[4])
 
-    rekap_barang = {}
+        rekap_barang = {}
     for detail in semua_detail:
         if len(detail) >= 6 and detail[0] in id_transaksi_valid:
             kode_brg = detail[1]
@@ -1655,7 +2016,12 @@ def laporan_penjualan():
             qty_brg = int(detail[4])
             sub_brg = int(detail[5])
 
-            harga_beli_satuan = peta_harga_beli.get(kode_brg, harga_jual_satuan)
+            # Ambil harga beli historis saat transaksi jika tersedia (indeks 6)
+            if len(detail) >= 7:
+                harga_beli_satuan = int(detail[6])
+            else:
+                harga_beli_satuan = peta_harga_beli.get(kode_brg, harga_jual_satuan)
+
             modal_item = harga_beli_satuan * qty_brg
             laba_item = sub_brg - modal_item
             total_modal += modal_item
@@ -1671,6 +2037,7 @@ def laporan_penjualan():
             rekap_barang[kode_brg]["qty"] += qty_brg
             rekap_barang[kode_brg]["omzet"] += sub_brg
             rekap_barang[kode_brg]["laba"] += laba_item
+
 
     total_profit = total_pendapatan - total_modal
     top_5_barang = sorted(rekap_barang.values(), key=lambda item: (-item["qty"], item["kode"]))[:5]
@@ -1777,7 +2144,7 @@ def laporan_stok_gudang():
         "-" * 99,
         f"TOTAL NILAI PERSEDIAAN GUDANG : {format_rupiah(total_nilai_persediaan)}",
         "-" * 99,
-        f"\n--- BARANG MASUK ({len(barang_masuk)} transaksi | Total: {total_masuk} pcs) ---",
+        f"\n--- BARANG MASUK ({len(barang_masuk)} aktivitas | Total: {total_masuk} pcs) ---",
     ])
     if len(barang_masuk) == 0:
         baris_laporan.append("Tidak ada data barang masuk pada rentang tanggal ini.")
@@ -1792,7 +2159,7 @@ def laporan_stok_gudang():
               f"{masuk[0]} | {tanggal_tampil} | Kode: {masuk[2]} | +{masuk[3]} pcs | Pemasok: {masuk[4]} | Petugas: {masuk[5]}{info_exp}"
           )
     baris_laporan.extend([
-        f"\n--- BARANG KELUAR ({len(barang_keluar)} transaksi | Total: {total_keluar} pcs) ---",
+        f"\n--- BARANG KELUAR ({len(barang_keluar)} aktivitas | Total: {total_keluar} pcs) ---",
     ])
     if len(barang_keluar) == 0:
         baris_laporan.append("Tidak ada data barang keluar pada rentang tanggal ini.")
@@ -1953,7 +2320,10 @@ def reset_password_pengguna():
         if len(baris_pengguna) >= 5 and baris_pengguna[0].lower() == username_target:
             while True:
                 password_baru = input_teks_valid(f"Masukkan Password Baru untuk '{baris_pengguna[0]}' (min. 6 karakter): ")
-                if len(password_baru) >= 6:
+                if password_baru.lower() == "b":
+                    print("❌ Reset password dibatalkan.")
+                    return
+                elif len(password_baru) >= 6:
                     break
                 print("❌ Password minimal 6 karakter!")
             konfirmasi = input(f"Yakin reset password untuk akun '{baris_pengguna[0]}'? (y/n): ").strip().lower()
@@ -1963,7 +2333,6 @@ def reset_password_pengguna():
                 catat_log_aktivitas(f"RESET_PASSWORD ({baris_pengguna[0]})")
                 print(f"✅ Password akun '{baris_pengguna[0]}' berhasil direset!")
             return
-
     print("❌ Username tidak ditemukan!")
 
 
@@ -2083,15 +2452,16 @@ while True:
         if role == "admin":
             print("\n===== DASHBOARD UTAMA (ADMIN) =====")
             print("1. Kelola Pengguna (User Management)")
-            print("2. Kelola Data Barang & Stok")
-            print("3. Laporan & Riwayat Transaksi")
-            print("4. Laporan Stok & Aktivitas Gudang")
-            print("5. Lihat Log Aktivitas (20 Terakhir)")
-            print("6. Ganti Password Sendiri")
+            print("2. Kelola Data Barang, Kategori & Stok")
+            print("3. Lihat Kartu Stok Barang")
+            print("4. Laporan & Riwayat Transaksi")
+            print("5. Laporan Stok & Aktivitas Gudang")
+            print("6. Lihat Log Aktivitas (20 Terakhir)")
             print("7. Backup & Restore Data")
+            print("8. Ganti Password Sendiri")
+            print("9. Ringkasan Toko & Stok")
             print("0. Log Out")
-            pilihan = input("Pilih menu (0-7): ").strip()
-
+            pilihan = input("Pilih menu (0-9): ").strip()
 
             if pilihan == "1":
                 while True:
@@ -2114,19 +2484,18 @@ while True:
                         break
                     else:
                         print("Pilihan salah! Silakan masukan pilihan yang valid.")
-                        
+
             elif pilihan == "2":
                 while True:
-                    print("\n--- KELOLA DATA BARANG, KATEGORI & STOK ---")
+                    print("\n--- KELOLA DATA BARANG & KATEGORI ---")
                     print("1. Tambah Data Barang")
                     print("2. Tampilkan Daftar Barang & Stok")
                     print("3. Pencarian Barang & Filter Kategori")
                     print("4. Edit Data Barang")
                     print("5. Nonaktifkan / Aktifkan Barang (Arsip)")
-                    print("6. Lihat Kartu Stok Barang")
-                    print("7. Kelola Kategori")
+                    print("6. Kelola Kategori")
                     print("0. Kembali ke Dashboard Utama")
-                    sub_pil = input("Pilih (0-7): ").strip()
+                    sub_pil = input("Pilih (0-6): ").strip()
                     if sub_pil == "1":
                         tambah_data_barang()
                     elif sub_pil == "2":
@@ -2138,18 +2507,22 @@ while True:
                     elif sub_pil == "5":
                         hapus_data_barang()
                     elif sub_pil == "6":
-                        lihat_kartu_stok()
-                    elif sub_pil == "7":
                         while True:
                             print("\n=== KELOLA KATEGORI ===")
                             print("1. Tampilkan Daftar Kategori")
                             print("2. Tambah Kategori")
+                            print("3. Edit Nama Kategori")
+                            print("4. Nonaktifkan / Aktifkan Kategori")
                             print("0. Kembali")
-                            pil_kat = input("Pilih (0-2): ").strip()
+                            pil_kat = input("Pilih (0-4): ").strip()
                             if pil_kat == "1":
                                 tampilkan_data_kategori()
                             elif pil_kat == "2":
                                 tambah_data_kategori()
+                            elif pil_kat == "3":
+                                edit_data_kategori()
+                            elif pil_kat == "4":
+                                ubah_status_kategori()
                             elif pil_kat == "0":
                                 break
                             else:
@@ -2160,6 +2533,9 @@ while True:
                         print("Pilihan salah! Silakan masukkan pilihan yang valid.")
 
             elif pilihan == "3":
+                lihat_kartu_stok()
+
+            elif pilihan == "4":
                 while True:
                     print("\n--- LAPORAN & RIWAYAT TRANSAKSI ---")
                     print("1. Laporan Penjualan")
@@ -2178,12 +2554,10 @@ while True:
                     else:
                         print("Pilihan salah! Silakan masukan pilihan yang valid.")
 
-            elif pilihan == "4":
-                laporan_stok_gudang()
             elif pilihan == "5":
-                tampilkan_log_aktivitas()
+                laporan_stok_gudang()
             elif pilihan == "6":
-                ganti_password_sendiri()
+                tampilkan_log_aktivitas()
             elif pilihan == "7":
                 while True:
                     print("\n--- BACKUP & RESTORE DATA ---")
@@ -2199,6 +2573,10 @@ while True:
                         break
                     else:
                         print("❌ Pilihan tidak valid!")
+            elif pilihan == "8":
+                ganti_password_sendiri()
+            elif pilihan == "9":
+                tampilkan_menu_ringkasan_admin()
             elif pilihan == "0":
                 if konfirmasi_logout():
                     logout = True

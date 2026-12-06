@@ -1,0 +1,22 @@
+==========================================
+          STRUK DIGITAL SMK MART
+==========================================
+No. Transaksi : TRX005
+Tanggal       : 01-12-2026 23:42:14
+Kasir         : Egeria
+Metode Bayar  : QRIS
+------------------------------------------
+Minyak Goreng 2L
+  2 x 38.000                        76.000
+Gula Pasir 1kg
+  2 x 16.500                        33.000
+Beras Premium 5kg
+  1 x 72.000                        72.000
+Keripik Singkong
+  3 x 9.000                         27.000
+------------------------------------------
+TOTAL                           Rp 208.000
+BAYAR                           Rp 208.000
+KEMBALI                               Rp 0
+==========================================
+      Terima kasih telah berbelanja!

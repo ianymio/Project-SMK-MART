@@ -1,0 +1,6 @@
+KAT001|Sembako
+KAT002|Minuman|aktif
+KAT003|Kebersihan|aktif
+KAT004|Snack|nonaktif
+KAT005|Makanan
+KAT006|Aksesoris|aktif
